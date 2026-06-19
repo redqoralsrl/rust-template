@@ -8,6 +8,7 @@ use std::sync::Arc;
 use config::Config;
 use domain::{
     aggregator::{repository::PgAggregatorRepository, service::AggregatorServiceImpl},
+    notice::{repository::PgNoticeRepository, service::NoticeServiceImpl},
     user::{repository::PgUserRepository, service::UserServiceImpl},
 };
 use infrastructure::{
@@ -49,6 +50,7 @@ async fn main() -> anyhow::Result<()> {
 
     // 7. 레포지토리 (도메인 Port → 인프라 Adapter)
     let user_repo = Arc::new(PgUserRepository::new());
+    let notice_repo = Arc::new(PgNoticeRepository::new());
 
     // 8. 애플리케이션 서비스 (Use Case)
     let user_service = Arc::new(UserServiceImpl::new(
@@ -56,6 +58,7 @@ async fn main() -> anyhow::Result<()> {
         tx_manager.clone(),
         jwt.clone(),
     ));
+    let notice_service = Arc::new(NoticeServiceImpl::new(notice_repo, tx_manager.clone(), redis.clone()));
 
     // 9. HTTP AppState 조립
     let rate_limit = Arc::new(RateLimitState::new(30, 60)); // 30 req/s, burst 60
@@ -63,6 +66,7 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         config: Arc::new(config.clone()),
         user_service,
+        notice_service,
         jwt,
         rate_limit,
         redis,

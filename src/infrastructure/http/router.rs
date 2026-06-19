@@ -24,7 +24,7 @@ use utoipa_swagger_ui::SwaggerUi;
 
 use super::{
     app_state::AppState,
-    handler::{health, user},
+    handler::{health, notice, user},
     middleware::{
         cors::cors_layer,
         rate_limit::rate_limit_middleware,
@@ -61,6 +61,10 @@ impl Modify for SecurityAddon {
         user::login,
         user::logout,
         user::find_by_email,
+        notice::create_notice,
+        notice::list_notices,
+        notice::get_notice,
+        notice::delete_notice,
     ),
     components(schemas(
         crate::domain::user::User,
@@ -68,12 +72,16 @@ impl Modify for SecurityAddon {
         user::LoginRequest,
         user::LoginResponse,
         health::HealthResponse,
+        crate::domain::notice::Notice,
+        notice::CreateNoticeRequest,
+        notice::NoticeListResponse,
     )),
     modifiers(&SecurityAddon),
     tags(
         (name = "Auth", description = "Authentication endpoints"),
         (name = "Users", description = "User management endpoints"),
         (name = "Health", description = "Health check endpoints"),
+        (name = "Notices", description = "Notice management endpoints"),
     ),
     info(
         title = "Rust Template API",
@@ -130,7 +138,11 @@ pub fn build_router(state: AppState) -> Router {
     // 인증 필요 (핸들러 파라미터에 AuthUser가 있으면 JWT 자동 검증)
     let protected_routes = Router::new().route("/users/email/:email", get(user::find_by_email));
 
-    let api_v1 = Router::new().merge(public_routes).merge(protected_routes);
+    let notice_routes = Router::new()
+        .route("/notices", post(notice::create_notice).get(notice::list_notices))
+        .route("/notices/:id", get(notice::get_notice).delete(notice::delete_notice));
+
+    let api_v1 = Router::new().merge(public_routes).merge(protected_routes).merge(notice_routes);
 
     // 미들웨어 적용 순서: 바깥(첫 번째 .layer) → 안(핸들러 직전)
     // security_headers는 RequestBodyLimitLayer 앞에 두어야 body 타입(Limited<Body>)
