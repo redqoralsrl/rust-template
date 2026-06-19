@@ -1,0 +1,91 @@
+language: "ko-KR"
+
+early_access: false
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+
+  path_filters:
+    - "!data/**"
+    - "!migrations/**"
+    - "!tutorial/**"
+    - "!**/*.md"
+    - "!.env*"
+    - "!Cargo.lock"
+
+  path_instructions:
+    - path: "src/domain/**"
+      instructions: |
+        헥사고날 아키텍처 도메인 레이어를 검토한다.
+        - domain 레이어는 infrastructure(sqlx, axum, tokio 등) 크레이트를 직접 import하면 안 된다.
+          단, sqlx::Error는 Repository trait 반환 타입에 한해 허용.
+        - Repository trait과 Service trait은 반드시 `async_trait`을 사용하고 `Send + Sync`를 만족해야 한다.
+        - 비즈니스 로직은 Service에, DB 쿼리는 Repository에만 위치해야 한다.
+        - 에러 타입은 `thiserror`를 사용하고, `domain/<name>/error.rs`에 정의되어야 한다.
+        - SRP: 집계/통계 로직은 `domain/aggregator/`에 분리한다. UserService에 집계 메서드를 추가하지 말 것.
+
+    - path: "src/infrastructure/**"
+      instructions: |
+        인프라 어댑터 레이어를 검토한다.
+        - 핸들러는 도메인 Service trait을 통해서만 비즈니스 로직을 호출해야 한다. 핸들러에 직접 쿼리가 있으면 안 된다.
+        - AppError → IntoResponse 변환은 `http/error.rs`에서만 처리한다.
+        - 각 핸들러 파일에는 도메인 에러를 AppError로 변환하는 `fn err()` 헬퍼가 있어야 한다.
+        - cron 태스크는 `infrastructure/cron/`에 위치하고 도메인 Service trait을 `Arc<dyn XxxService>`로 주입받아야 한다.
+        - DB 관련 코드는 DB 종류별 서브폴더에 위치해야 한다: `database/postgres/`, `database/redis/`. 새 DB 추가 시 동일 패턴 적용.
+        - Redis 접근은 반드시 `RedisClient` trait(`state.redis.get/set/set_ex/del/exists`)을 통해서만 한다. raw `deadpool_redis::Pool`을 핸들러나 서비스에서 직접 사용하면 안 된다.
+        - TransactionManager, advisory_lock 등 PostgreSQL 전용 타입은 `database::postgres::` 경로로 import한다.
+        - 로거 백엔드는 `infrastructure/logger/` 하위 모듈로 분리한다. 새 출력 대상(파일, OTLP 등)은 별도 파일로 추가하고 `mod.rs`에서 `.with()`로 조립한다.
+
+    - path: "src/infrastructure/http/middleware/auth.rs"
+      instructions: |
+        JWT 인증 extractor를 검토한다.
+        - 토큰 추출은 반드시 `state.config.is_dev()` 분기로 제어해야 한다.
+          - prod: HttpOnly 쿠키(`access_token`)만 허용. Bearer 헤더를 폴백으로 허용하면 안 된다.
+          - dev: 쿠키 우선, 없으면 `Authorization: Bearer` 헤더 허용 (Swagger/Postman 편의).
+        - Bearer를 항상 허용하거나 단독 사용하는 코드는 보안 결함이다. 반드시 stage 분기를 확인한다.
+
+    - path: "src/infrastructure/http/handler/**"
+      instructions: |
+        Axum 핸들러를 검토한다.
+        - 모든 핸들러는 `#[utoipa::path(...)]` 어노테이션이 있어야 한다.
+        - utoipa 응답 body에 제네릭 타입(`ApiResponse<T>`)을 쓸 때 반드시 `inline()`으로 감싸야 한다. (`body = inline(ApiResponse<User>)`)
+        - 인증이 필요한 엔드포인트는 파라미터에 `AuthUser`를 추가하고 utoipa에 `security(("bearer_auth" = []))`를 명시해야 한다.
+        - 입력값 검증은 `req.validate()`로 수행하고 `AppError::Validation`으로 변환한다.
+        - 응답 포맷은 항상 `ApiResponse::success(code, message, data)`를 사용한다.
+
+    - path: "src/infrastructure/http/router.rs"
+      instructions: |
+        라우터와 미들웨어 스택을 검토한다.
+        - 미들웨어 순서: SetRequestId → PropagateRequestId → security_headers → TraceLayer → RequestBodyLimit → CorsLayer → rate_limit(route_layer)
+        - `security_headers`는 반드시 `RequestBodyLimitLayer` 앞에 위치해야 한다. (Limited<Body> 타입 불일치 방지)
+        - `rate_limit_middleware`는 AppState가 필요하므로 `route_layer(from_fn_with_state(...))`를 사용해야 한다.
+        - Swagger(`/swagger-ui`)는 `is_dev` 조건으로만 노출해야 한다.
+        - 새 핸들러를 추가할 때 `#[derive(OpenApi)]`의 `paths`와 `components/schemas`에 등록했는지 확인한다.
+
+    - path: "src/main.rs"
+      instructions: |
+        DI 조립 순서를 검토한다.
+        - 의존성 방향: Pool → TransactionManager → Repository → Service → AppState → Router
+        - Redis 연결은 `create_redis_pool` → `DeadpoolRedisClient::new(pool)` → `Arc::new(...)` 순서로 조립해 `AppState.redis`에 `Arc<dyn RedisClient>`로 저장한다.
+        - 모든 Service는 `Arc<dyn XxxService>`로 감싸서 주입한다.
+        - cron은 AppState 생성 이후 별도로 `Arc<dyn XxxService>`를 넘겨 `spawn_xxx()` 호출로 시작한다.
+        - `tx_manager`를 여러 곳에서 사용할 경우 `.clone()` 호출 여부를 확인한다.
+
+    - path: "migrations/**"
+      instructions: |
+        SQL 마이그레이션을 검토한다.
+        - `IF NOT EXISTS` 또는 `IF EXISTS`를 사용해 멱등성을 보장해야 한다.
+        - UNIQUE 제약조건이 필요한 컬럼에는 명시적으로 선언한다.
+        - `TIMESTAMPTZ`를 사용한다 (`TIMESTAMP` 사용 지양).
+        - CHECK 제약조건으로 유효한 값을 제한한다 (예: `period IN ('daily', 'weekly', 'monthly')`).
+
+chat:
+  auto_reply: true
