@@ -26,9 +26,7 @@ use super::{
     app_state::AppState,
     handler::{health, notice, user},
     middleware::{
-        cors::cors_layer,
-        rate_limit::rate_limit_middleware,
-        request_log::request_log_middleware,
+        cors::cors_layer, rate_limit::rate_limit_middleware, request_log::request_log_middleware,
         security::security_headers,
     },
 };
@@ -139,10 +137,19 @@ pub fn build_router(state: AppState) -> Router {
     let protected_routes = Router::new().route("/users/email/:email", get(user::find_by_email));
 
     let notice_routes = Router::new()
-        .route("/notices", post(notice::create_notice).get(notice::list_notices))
-        .route("/notices/:id", get(notice::get_notice).delete(notice::delete_notice));
+        .route(
+            "/notices",
+            post(notice::create_notice).get(notice::list_notices),
+        )
+        .route(
+            "/notices/:id",
+            get(notice::get_notice).delete(notice::delete_notice),
+        );
 
-    let api_v1 = Router::new().merge(public_routes).merge(protected_routes).merge(notice_routes);
+    let api_v1 = Router::new()
+        .merge(public_routes)
+        .merge(protected_routes)
+        .merge(notice_routes);
 
     // 미들웨어 적용 순서: 바깥(첫 번째 .layer) → 안(핸들러 직전)
     // security_headers는 RequestBodyLimitLayer 앞에 두어야 body 타입(Limited<Body>)
@@ -202,11 +209,13 @@ pub fn build_router(state: AppState) -> Router {
         let pw = swagger_password;
         let swagger_router: Router = Router::new()
             .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", ApiDoc::openapi()))
-            .layer(middleware::from_fn(move |req: Request<Body>, next: Next| {
-                let id = id.clone();
-                let pw = pw.clone();
-                async move { swagger_basic_auth(req, next, id, pw).await }
-            }));
+            .layer(middleware::from_fn(
+                move |req: Request<Body>, next: Next| {
+                    let id = id.clone();
+                    let pw = pw.clone();
+                    async move { swagger_basic_auth(req, next, id, pw).await }
+                },
+            ));
         app = app.merge(swagger_router);
     }
 

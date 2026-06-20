@@ -6,7 +6,9 @@ use chrono::{Datelike, Duration, NaiveDate, TimeZone, Utc, Weekday};
 
 use crate::{
     domain::aggregator::{AggregatorRepository, AggregatorService, Error},
-    infrastructure::database::postgres::TransactionManager,
+    infrastructure::database::postgres::{
+        NS_USER_SIGN_UP, TransactionManager, try_advisory_xact_lock,
+    },
 };
 
 pub struct AggregatorServiceImpl {
@@ -20,11 +22,24 @@ impl AggregatorServiceImpl {
     }
 
     // period_range로 기간 계산 후 count → upsert 순서로 실행.
+    // advisory lock으로 인스턴스 간 중복 집계 방지 (트랜잭션 종료 시 자동 해제).
     async fn run(&self, period: &str, period_at: NaiveDate) -> Result<(), Error> {
-        let mut conn = self.tx_manager.pool().acquire().await?;
+        let mut tx = self.tx_manager.begin().await?;
+
+        let lock_key = format!("aggregate_signups:{period}:{period_at}");
+        if !try_advisory_xact_lock(&mut tx, NS_USER_SIGN_UP, &lock_key).await? {
+            tracing::info!(period = %period, period_at = %period_at, "aggregation already in progress on another instance, skipping");
+            tx.rollback().await?;
+            return Ok(());
+        }
+
         let (from, to) = period_range(period, period_at);
-        let count = self.repo.count_signups(&mut conn, from, to).await?;
-        self.repo.upsert_signup_stats(&mut conn, period, period_at, count).await?;
+        let count = self.repo.count_signups(&mut tx, from, to).await?;
+        self.repo
+            .upsert_signup_stats(&mut tx, period, period_at, count)
+            .await?;
+
+        tx.commit().await?;
         Ok(())
     }
 }
@@ -50,7 +65,10 @@ impl AggregatorService for AggregatorServiceImpl {
 }
 
 // 집계 기간의 from/to 계산. "daily"=하루, "weekly"=7일, "monthly"=해당 월 전체.
-fn period_range(period: &str, period_at: NaiveDate) -> (chrono::DateTime<Utc>, chrono::DateTime<Utc>) {
+fn period_range(
+    period: &str,
+    period_at: NaiveDate,
+) -> (chrono::DateTime<Utc>, chrono::DateTime<Utc>) {
     let from = Utc.from_utc_datetime(&period_at.and_hms_opt(0, 0, 0).unwrap());
     let to = match period {
         "weekly" => from + Duration::weeks(1),

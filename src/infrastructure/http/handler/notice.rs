@@ -69,7 +69,10 @@ pub async fn create_notice(
         .await
         .map_err(err)?;
 
-    Ok((StatusCode::CREATED, Json(ApiResponse::success(201, "notice created", item))))
+    Ok((
+        StatusCode::CREATED,
+        Json(ApiResponse::success(201, "notice created", item)),
+    ))
 }
 
 /// GET /api/v1/notices
@@ -89,7 +92,11 @@ pub async fn list_notices(
 ) -> Result<impl IntoResponse, AppError> {
     let items = state.notice_service.list_notices().await.map_err(err)?;
     let total = items.len();
-    Ok(Json(ApiResponse::success(200, "success", NoticeListResponse { items, total })))
+    Ok(Json(ApiResponse::success(
+        200,
+        "success",
+        NoticeListResponse { items, total },
+    )))
 }
 
 /// GET /api/v1/notices/:id

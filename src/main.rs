@@ -58,7 +58,11 @@ async fn main() -> anyhow::Result<()> {
         tx_manager.clone(),
         jwt.clone(),
     ));
-    let notice_service = Arc::new(NoticeServiceImpl::new(notice_repo, tx_manager.clone(), redis.clone()));
+    let notice_service = Arc::new(NoticeServiceImpl::new(
+        notice_repo,
+        tx_manager.clone(),
+        redis.clone(),
+    ));
 
     // 9. HTTP AppState 조립
     let rate_limit = Arc::new(RateLimitState::new(30, 60)); // 30 req/s, burst 60
@@ -78,7 +82,9 @@ async fn main() -> anyhow::Result<()> {
         aggregator_repo,
         tx_manager.clone(),
     ));
-    infrastructure::cron::aggregator::spawn_aggregate_signups(aggregator_service);
+    // 스케줄러 핸들은 main() 종료 시까지 살아있어야 함 (drop 시 중단됨)
+    let _scheduler =
+        infrastructure::cron::aggregator::spawn_aggregate_signups(aggregator_service).await?;
 
     // 11. 라우터 구성 및 서버 시작
     let router = build_router(state);

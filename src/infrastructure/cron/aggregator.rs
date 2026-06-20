@@ -1,19 +1,27 @@
-// tokio::spawn으로 백그라운드 실행. 서버 루프와 독립적으로 24시간마다 집계.
+// tokio-cron-scheduler로 매일 00:00 UTC에 실행. 분산 락은 서비스 계층(AggregatorServiceImpl)에서 처리.
 use std::sync::Arc;
+
+use tokio_cron_scheduler::{Job, JobScheduler};
 
 use crate::domain::aggregator::AggregatorService;
 
-pub fn spawn_aggregate_signups(service: Arc<dyn AggregatorService>) {
-    tokio::spawn(async move {
-        let mut interval =
-            tokio::time::interval(tokio::time::Duration::from_secs(24 * 60 * 60));
-        interval.tick().await; // 첫 tick 소비 → 시작 즉시 실행 방지 (두 번째 tick부터 실행)
-        loop {
-            interval.tick().await;
+pub async fn spawn_aggregate_signups(
+    service: Arc<dyn AggregatorService>,
+) -> Result<JobScheduler, tokio_cron_scheduler::JobSchedulerError> {
+    let scheduler = JobScheduler::new().await?;
+
+    let job = Job::new_async("0 0 0 * * *", move |_uuid, _l| {
+        let service = service.clone();
+        Box::pin(async move {
             match service.aggregate_user_signups().await {
                 Ok(()) => tracing::info!("user signup stats aggregated"),
                 Err(e) => tracing::error!(error = %e, "user signup stats failed"),
             }
-        }
-    });
+        })
+    })?;
+
+    scheduler.add(job).await?;
+    scheduler.start().await?;
+
+    Ok(scheduler)
 }

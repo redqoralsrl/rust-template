@@ -23,14 +23,23 @@ impl NoticeServiceImpl {
         tx_manager: Arc<TransactionManager>,
         redis: Arc<dyn RedisClient>,
     ) -> Self {
-        Self { notice_repo, tx_manager, redis }
+        Self {
+            notice_repo,
+            tx_manager,
+            redis,
+        }
     }
 }
 
 #[async_trait]
 impl NoticeService for NoticeServiceImpl {
     async fn create_notice(&self, title: String, content: String) -> Result<Notice, Error> {
-        let mut conn = self.tx_manager.pool().acquire().await.map_err(Error::Database)?;
+        let mut conn = self
+            .tx_manager
+            .pool()
+            .acquire()
+            .await
+            .map_err(Error::Database)?;
         let item = self.notice_repo.create(&mut conn, &title, &content).await?;
 
         if let Err(e) = self.redis.del(CACHE_KEY).await {
@@ -41,7 +50,12 @@ impl NoticeService for NoticeServiceImpl {
     }
 
     async fn find_notice(&self, id: Uuid) -> Result<Notice, Error> {
-        let mut conn = self.tx_manager.pool().acquire().await.map_err(Error::Database)?;
+        let mut conn = self
+            .tx_manager
+            .pool()
+            .acquire()
+            .await
+            .map_err(Error::Database)?;
         self.notice_repo.find_by_id(&mut conn, id).await
     }
 
@@ -55,7 +69,12 @@ impl NoticeService for NoticeServiceImpl {
             Err(e) => tracing::warn!(error = %e, "failed to read notice list cache"),
         }
 
-        let mut conn = self.tx_manager.pool().acquire().await.map_err(Error::Database)?;
+        let mut conn = self
+            .tx_manager
+            .pool()
+            .acquire()
+            .await
+            .map_err(Error::Database)?;
         let notices = self.notice_repo.list(&mut conn).await?;
 
         match serde_json::to_string(&notices) {
@@ -71,7 +90,12 @@ impl NoticeService for NoticeServiceImpl {
     }
 
     async fn delete_notice(&self, id: Uuid) -> Result<(), Error> {
-        let mut conn = self.tx_manager.pool().acquire().await.map_err(Error::Database)?;
+        let mut conn = self
+            .tx_manager
+            .pool()
+            .acquire()
+            .await
+            .map_err(Error::Database)?;
         self.notice_repo.delete(&mut conn, id).await?;
 
         if let Err(e) = self.redis.del(CACHE_KEY).await {
